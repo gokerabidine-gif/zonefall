@@ -1,0 +1,57 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+    inputs:
+      game_server_url:
+        description: "HTTPS URL of the deployed ZONEFALL Render service (example: https://zonefall-game.onrender.com)"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: mobile-touch-controls
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install and build web client
+        run: |
+          npm ci
+          npm run build
+      - name: Install Capacitor Android tooling
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+      - name: Configure app to load the hosted game
+        env:
+          GAME_SERVER_URL: ${{ inputs.game_server_url }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { writeFileSync } from 'node:fs';
+          const url = new URL(process.env.GAME_SERVER_URL);
+          if (url.protocol !== 'https:') throw new Error('The game server URL must use HTTPS.');
+          writeFileSync('capacitor.config.json', JSON.stringify({
+            appId: 'com.gokerabidine.zonefall',
+            appName: 'ZONEFALL',
+            webDir: 'dist',
+            server: { url: url.origin, cleartext: false, allowNavigation: [url.hostname] }
+          }, null, 2));
+          NODE
+      - name: Generate Android project
+        run: npx cap add android && npx cap sync android
+      - name: Build installable APK
+        run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zonefall-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
