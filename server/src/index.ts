@@ -13,7 +13,7 @@ const HOST = process.env.HOST ?? '0.0.0.0';
 const PORT = Number(process.env.PORT ?? 8787);
 const BOT_COUNT = Number(process.env.BOTS ?? 99);
 /** Directory of the built client (vite build output). */
-const CLIENT_DIR = fileURLToPath(new URL('../../../dist/', import.meta.url));
+const CLIENT_DIR = fileURLToPath(new URL('../../dist/', import.meta.url));
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
