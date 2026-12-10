@@ -1,16 +1,12 @@
-// input.ts — cross-platform input: keyboard + mouse (pointer lock) + touch.
-// Produces batched InputSample[] compatible with the server protocol.
-
+// input.ts — cross-platform input: keyboard + mouse + touch.
 import type { InputSample } from '../../../shared/src/types.ts';
-import { clamp, clampMag } from '../../../shared/src/math.ts';
+import { clampMag } from '../../../shared/src/math.ts';
 
 export interface InputOptions {
-  sensitivity: number; // rad per pixel
+  sensitivity: number;
   onLockChange?: (locked: boolean) => void;
   onPing?: (x: number, z: number) => void;
 }
-
-const TICK_S = 1000 / 30;
 
 export class InputManager {
   private keys = new Set<string>();
@@ -18,23 +14,24 @@ export class InputManager {
   private mouseDY = 0;
   private lockActive = false;
   private shouldFire = false;
-  private fireHeld = false;
   private adsHeld = false;
   private pingQueued = false;
-  private pingFn?: (x: number, z: number) => void;
   private el: HTMLElement;
   opts: InputOptions;
   touchMode = false;
 
-  // touch hardware state
-  private joy = { mx: 0, my: 0, active: false };
-  private look = { mx: 0, my: 0, active: false };
+  private joy = { id: -1, ox: 0, oy: 0, x: 0, y: 0, active: false };
+  private look = { id: -1, x: 0, y: 0, active: false };
   private tFire = false;
   private tAds = false;
   private tJump = false;
   private tCrouch = false;
   private tUse = false;
+  private tSprint = false;
   private tThrowOnce = false;
+  private joyBase?: HTMLDivElement;
+  private joyKnob?: HTMLDivElement;
+  private pingFn?: (x: number, z: number) => void;
 
   constructor(el: HTMLElement, opts: InputOptions) {
     this.el = el;
@@ -75,7 +72,7 @@ export class InputManager {
     } else {
       if (k === 'KeyQ') { this.keys.delete('leanL'); return; }
       if (k === 'KeyE') { this.keys.delete('leanR'); return; }
-      if (k === 'AltLeft') { this.pingQueued = false; }
+      if (k === 'AltLeft') this.pingQueued = false;
     }
     if (down) this.keys.add(k);
     else this.keys.delete(k);
@@ -95,8 +92,6 @@ export class InputManager {
   }
 
   private onMouseBtn(e: MouseEvent, down: boolean): void {
-    // Left-click while unlocked is the "take control" signal — pollLockClick
-    // re-requests pointer lock (a user gesture) so Escape doesn't strand the player.
     if (e.button === 0) {
       this.shouldFire = down;
       if (down) this.down = true;
@@ -107,55 +102,131 @@ export class InputManager {
   private down = false;
 
   private attachTouch(el: HTMLElement): void {
-    const fireBtn = document.createElement('div');
-    fireBtn.id = 'zf-joy-fire';
-    const adsBtn = document.createElement('div');
-    adsBtn.id = 'zf-joy-ads';
-    document.body.appendChild(fireBtn);
-    document.body.appendChild(adsBtn);
-    fireBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.tFire = true; });
-    fireBtn.addEventListener('pointerup', () => { this.tFire = false; });
-    adsBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); this.tAds = true; });
-    adsBtn.addEventListener('pointerup', () => { this.tAds = false; });
+    const style = document.createElement('style');
+    style.id = 'zf-touch-style';
+    style.textContent = `
+      #zf-touch-controls { position:fixed; inset:0; z-index:30; pointer-events:none; touch-action:none; user-select:none; -webkit-user-select:none; }
+      #zf-joy-base { position:absolute; width:124px; height:124px; margin:-62px 0 0 -62px; border:2px solid rgba(255,255,255,.42); border-radius:50%; background:rgba(12,18,26,.25); box-shadow:0 2px 12px #0005; display:none; }
+      #zf-joy-knob { position:absolute; width:54px; height:54px; left:33px; top:33px; border-radius:50%; background:rgba(225,235,245,.42); border:1px solid #ffffff99; }
+      .zf-touch-btn { position:absolute; pointer-events:auto; display:flex; align-items:center; justify-content:center; border:1px solid #ffffff88; border-radius:50%; color:#fff; background:rgba(15,22,30,.58); box-shadow:0 2px 9px #0008; font:700 13px system-ui,sans-serif; text-shadow:0 1px 2px #000; touch-action:none; }
+      .zf-touch-btn:active { background:rgba(205,155,65,.82); transform:scale(.94); }
+      #zf-fire { width:70px;height:70px;right:20px;bottom:102px;background:rgba(150,45,35,.65);font-size:15px; }
+      #zf-ads { width:54px;height:54px;right:100px;bottom:116px; }
+      #zf-jump { width:54px;height:54px;right:24px;bottom:188px; }
+      #zf-crouch { width:48px;height:48px;right:91px;bottom:190px; }
+      #zf-use { width:46px;height:46px;right:158px;bottom:122px; }
+      #zf-throw { width:44px;height:44px;right:158px;bottom:180px; }
+      #zf-sprint { width:46px;height:46px;left:24px;bottom:22px;border-radius:14px; }
+      #zf-slot1 { width:38px;height:38px;right:24px;bottom:270px; }
+      #zf-slot2 { width:38px;height:38px;right:72px;bottom:270px; }
+      @media (max-width: 430px) {
+        #zf-fire { right:12px;bottom:88px; }
+        #zf-ads { right:88px;bottom:102px; }
+        #zf-jump { right:14px;bottom:168px; }
+        #zf-crouch { right:76px;bottom:168px; }
+        #zf-use { right:140px;bottom:106px; }
+        #zf-throw { right:140px;bottom:160px; }
+        #zf-slot1 { right:14px;bottom:242px; }
+        #zf-slot2 { right:60px;bottom:242px; }
+      }`;
+    document.head.appendChild(style);
+
+    const layer = document.createElement('div');
+    layer.id = 'zf-touch-controls';
+    const base = document.createElement('div');
+    base.id = 'zf-joy-base';
+    const knob = document.createElement('div');
+    knob.id = 'zf-joy-knob';
+    base.appendChild(knob);
+    layer.appendChild(base);
+    this.joyBase = base;
+    this.joyKnob = knob;
+
+    const addButton = (id: string, label: string, press: () => void, release: () => void, once = false) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = id;
+      b.className = 'zf-touch-btn';
+      b.textContent = label;
+      b.setAttribute('aria-label', label);
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        b.setPointerCapture?.(e.pointerId);
+        press();
+        if (once) release();
+      });
+      const end = (e: PointerEvent) => { e.preventDefault(); release(); };
+      b.addEventListener('pointerup', end);
+      b.addEventListener('pointercancel', end);
+      b.addEventListener('lostpointercapture', () => release());
+      layer.appendChild(b);
+    };
+
+    addButton('zf-fire', 'FIRE', () => { this.tFire = true; }, () => { this.tFire = false; });
+    addButton('zf-ads', 'AIM', () => { this.tAds = true; }, () => { this.tAds = false; });
+    addButton('zf-jump', 'JUMP', () => { this.tJump = true; }, () => { this.tJump = false; });
+    addButton('zf-crouch', 'CROUCH', () => { this.tCrouch = true; }, () => { this.tCrouch = false; });
+    addButton('zf-use', 'USE', () => { this.tUse = true; }, () => { this.tUse = false; });
+    addButton('zf-throw', 'THROW', () => { this.tThrowOnce = true; }, () => {}, true);
+    addButton('zf-sprint', 'RUN', () => { this.tSprint = true; }, () => { this.tSprint = false; });
+    addButton('zf-slot1', '1', () => { this.lastSwitch = 0; }, () => {}, true);
+    addButton('zf-slot2', '2', () => { this.lastSwitch = 1; }, () => {}, true);
+    document.body.appendChild(layer);
 
     el.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('#zf-ui')) return;
-      if (e.clientX < innerWidth / 2 && !this.joy.active) {
-        this.joy = { mx: e.clientX, my: e.clientY, active: true };
+      if ((e.target as HTMLElement).closest('#zf-ui, #zf-touch-controls')) return;
+      if (e.clientX < innerWidth * 0.48 && !this.joy.active && e.clientY > innerHeight * 0.35) {
+        this.joy = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY, active: true };
+        if (this.joyBase) {
+          this.joyBase.style.display = 'block';
+          this.joyBase.style.left = `${e.clientX}px`;
+          this.joyBase.style.top = `${e.clientY}px`;
+        }
+        el.setPointerCapture?.(e.pointerId);
       } else if (!this.look.active) {
-        this.look = { mx: e.clientX, my: e.clientY, active: true };
+        this.look = { id: e.pointerId, x: e.clientX, y: e.clientY, active: true };
+        el.setPointerCapture?.(e.pointerId);
       }
     });
     el.addEventListener('pointermove', (e) => {
-      if (this.joy.active) {
-        this.joy.mx = e.clientX;
-        this.joy.my = e.clientY;
-      } else if (this.look.active) {
-        const dx = e.movementX;
-        const dy = e.movementY;
-        this.mouseDX += dx;
-        this.mouseDY += dy;
+      if (this.joy.active && e.pointerId === this.joy.id) {
+        this.joy.x = e.clientX;
+        this.joy.y = e.clientY;
+        const dx = e.clientX - this.joy.ox;
+        const dy = e.clientY - this.joy.oy;
+        const len = Math.hypot(dx, dy);
+        const scale = len > 46 ? 46 / len : 1;
+        if (this.joyKnob) {
+          this.joyKnob.style.transform = `translate(${dx * scale}px,${dy * scale}px)`;
+        }
+      } else if (this.look.active && e.pointerId === this.look.id) {
+        this.mouseDX += e.clientX - this.look.x;
+        this.mouseDY += e.clientY - this.look.y;
+        this.look.x = e.clientX;
+        this.look.y = e.clientY;
       }
     });
-    el.addEventListener('pointerup', () => {
-      this.joy.active = false;
-      this.look.active = false;
-    });
-    el.addEventListener('pointercancel', () => {
-      this.joy.active = false;
-      this.look.active = false;
-    });
+    const endPointer = (e: PointerEvent) => {
+      if (this.joy.active && e.pointerId === this.joy.id) {
+        this.joy.active = false;
+        this.joy.id = -1;
+        if (this.joyBase) this.joyBase.style.display = 'none';
+        if (this.joyKnob) this.joyKnob.style.transform = '';
+      }
+      if (this.look.active && e.pointerId === this.look.id) {
+        this.look.active = false;
+        this.look.id = -1;
+      }
+    };
+    el.addEventListener('pointerup', endPointer);
+    el.addEventListener('pointercancel', endPointer);
   }
 
-  /**
-   * Produce up to 8 input samples covering the time since the last call.
-   * Call once per network flush (every tick).
-   */
   consumeTick(): Omit<InputSample, 'seq'>[] {
     const fire = this.touchMode ? this.tFire : this.shouldFire;
     const ads = this.touchMode ? this.tAds : this.adsHeld;
     const samples: Omit<InputSample, 'seq'>[] = [];
-
     const k = this.keys;
     let f = 0;
     let s = 0;
@@ -163,38 +234,27 @@ export class InputManager {
     if (k.has('KeyS') || k.has('ArrowDown')) f -= 1;
     if (k.has('KeyA') || k.has('ArrowLeft')) s -= 1;
     if (k.has('KeyD') || k.has('ArrowRight')) s += 1;
-    if (this.touchMode && this.joy.active && !this.down) {
-      // virtual joystick dead zone
-      const dx = this.joy.mx - 48;
-      const dy = this.joy.my - 48;
-      const d = Math.hypot(dx, dy);
-      if (d > 10) {
-        f = clampMag(-dy / 40, 1);
-        s = clampMag(dx / 40, 1);
-      }
+    if (this.touchMode && this.joy.active) {
+      const dx = this.joy.x - this.joy.ox;
+      const dy = this.joy.y - this.joy.oy;
+      f = clampMag(-dy / 42, 1);
+      s = clampMag(dx / 42, 1);
     }
 
     const jump = k.has('Space') || (this.touchMode && this.tJump);
     const lean = k.has('leanL') ? -1 : k.has('leanR') ? 1 : 0;
-    const sprint = k.has('ShiftLeft') && f > 0;
+    const sprint = (k.has('ShiftLeft') || (this.touchMode && this.tSprint)) && f > 0;
     const crouch = k.has('KeyC') || (this.touchMode && this.tCrouch);
-
     const dyaw = clampMag(this.mouseDX * this.opts.sensitivity, 0.5);
     const dpitch = clampMag(this.mouseDY * this.opts.sensitivity, 0.5);
     this.mouseDX = 0;
     this.mouseDY = 0;
-
     const sw = this.takeSwitch();
+
     for (let i = 0; i < 8; i++) {
       samples.push({
-        mv: { f, s },
-        dyaw, dpitch,
-        fire,
-        ads,
-        sprint: !ads && sprint,
-        crouch,
-        jump: i === 0 && jump,
-        lean,
+        mv: { f, s }, dyaw, dpitch, fire, ads,
+        sprint: !ads && sprint, crouch, jump: i === 0 && jump, lean,
         switchSlot: i === 0 ? sw : -1,
         use: i === 0 && (k.has('KeyF') || (this.touchMode && this.tUse)),
         throw: i === 0 && (k.has('KeyG') || this.tThrowOnce),
