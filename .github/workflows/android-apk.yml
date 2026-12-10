@@ -57,7 +57,20 @@ jobs:
       - name: Generate Android project
         run: npx cap add android && npx cap sync android
       - name: Build installable APK
-        run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+        run: |
+          cat > "$RUNNER_TEMP/maven-mirror.init.gradle" <<'GRADLE'
+          allprojects {
+            repositories {
+              maven {
+                name = 'GoogleMavenCentralMirror'
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+              }
+            }
+          }
+          GRADLE
+          cd android
+          chmod +x gradlew
+          ./gradlew --init-script "$RUNNER_TEMP/maven-mirror.init.gradle" --no-daemon --max-workers=2 assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: zonefall-android-apk
