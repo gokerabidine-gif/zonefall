@@ -21,7 +21,11 @@ Static serving: sanitized paths; only `dist/` contents exposed. `/health` return
 
 Health check: `curl http://127.0.0.1:8787/health`.
 
-## 3. Hosting options
+## 3. One-click Render deployment
+
+The repository includes `render.yaml` and `Dockerfile`. In Render, choose **New → Blueprint**, connect this repository, and deploy the `zonefall-game` service. Render builds the client and starts the Node.js simulation plus WebSocket endpoint in the same service. The service URL serves the game and `/ws`; HTTPS pages automatically connect over WSS. The free plan may sleep when idle and has limited CPU, so it is intended for a smoke test, not guaranteed 99-bot performance. Set `BOTS` lower only if the host cannot sustain the default simulation.
+
+## 4. Hosting options
 
 | Option | Fit | Notes |
 |---|---|---|
@@ -31,7 +35,7 @@ Health check: `curl http://127.0.0.1:8787/health`.
 
 Domain + TLS: any reverse proxy (Caddy/Cloudflare) terminating `wss://`.
 
-## 4. Packaging scripts
+## 5. Packaging scripts
 
 ```bash
 npm run build                # dist/ bundle (single process deployment)
@@ -40,7 +44,7 @@ export PORT=8787 && npm start
 
 Mobile "app": package `dist/` in a Capacitor / PWA shell (manifest + service worker for offline shell, WebGL runs natively in WebView). iOS 120 fps / Android 60 fps = native WebView settings (allowInlineMediaPlayback, webgl antialias off → handled client-side by UA detect).
 
-## 5. Performance verification
+## 6. Performance verification
 
 ```bash
 bash scripts/screenshot.sh http://127.0.0.1:8787 shots/full.png    # visual check headless
@@ -61,14 +65,14 @@ Optical probes: `performance.now()` deltas logged to `/health?probe=1` every 60s
 | Android 60 | 60 | ratio auto drops to 0.6 under 40ms frames; vegetation LOD |
 | Low-end | 30 safe | settings override `quality=fps` reduces instanced density |
 
-## 6. CI (GitHub Actions, suggested)
+## 7. CI (GitHub Actions)
 
 - `npm ci`, `npm run verify` (typecheck + vitest), `curl` boot smoke, `scripts/screenshot.sh` artifact on push to main.
 
-## 7. Rollout / rollback
+## 8. Rollout / rollback
 
 - Stateless server (match seed in memory only) → rolling restart safe; dist immutable artifacts per release; WS reconnect retry with backoff on client (max 5).
 
-## 8. Secrets
+## 9. Secrets
 
 - None in code. If account auth is added: `JWT_SECRET`, `DB_URI` via env vars only; validate presence at boot.
