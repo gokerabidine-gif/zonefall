@@ -1,10 +1,13 @@
 name: Build Android APK
 on:
+  push:
+    branches: [mobile-touch-controls]
   workflow_dispatch:
     inputs:
       game_server_url:
-        description: "HTTPS URL of the deployed ZONEFALL Render service (example: https://zonefall-game.onrender.com)"
-        required: true
+        description: "HTTPS URL of the deployed ZONEFALL Render service"
+        required: false
+        default: "https://zonefall-game.onrender.com"
         type: string
 permissions:
   contents: read
@@ -34,7 +37,7 @@ jobs:
         run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
       - name: Configure app to load the hosted game
         env:
-          GAME_SERVER_URL: ${{ inputs.game_server_url }}
+          GAME_SERVER_URL: ${{ inputs.game_server_url || 'https://zonefall-game.onrender.com' }}
         run: |
           node --input-type=module <<'NODE'
           import { writeFileSync } from 'node:fs';
