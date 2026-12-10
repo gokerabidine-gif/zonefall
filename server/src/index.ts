@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Sim } from './sim.ts';
 import { TICK_RATE } from '../../shared/src/consts.ts';
 
-const HOST = process.env.HOST ?? '127.0.0.1';
+const HOST = process.env.HOST ?? '0.0.0.0';
 const PORT = Number(process.env.PORT ?? 8787);
 const BOT_COUNT = Number(process.env.BOTS ?? 99);
 /** Directory of the built client (vite build output). */
@@ -55,7 +55,14 @@ async function serveStatic(reqUrl: string): Promise<{ status: number; body: Buff
 
 /** Boot the authoritative sim and the static file server on the same port. */
 function main(): void {
+  let sim: Sim | null = null;
   const http = createServer(async (req, res) => {
+    const pathname = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`).pathname;
+    if (pathname === '/health') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, tick: sim?.tick ?? 0 }));
+      return;
+    }
     const { status, body, type } = await serveStatic(req.url ?? '/');
     res.writeHead(status, {
       'content-type': type,
@@ -70,7 +77,7 @@ function main(): void {
 
   // The sim attaches its WebSocket listener to this server, so static files
   // and /ws share one port (binding it twice would throw EADDRINUSE).
-  const sim = new Sim({ host: HOST, port: PORT, botCount: BOT_COUNT, httpServer: http });
+  sim = new Sim({ host: HOST, port: PORT, botCount: BOT_COUNT, httpServer: http });
 
   http.listen(PORT, HOST, () => {
     console.log(`[zonefall] server on http://${HOST}:${PORT} (bots=${BOT_COUNT}, tick=${TICK_RATE}Hz)`);
