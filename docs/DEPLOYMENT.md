@@ -35,7 +35,11 @@ The repository includes `render.yaml` and `Dockerfile`. In Render, choose **New 
 
 Domain + TLS: any reverse proxy (Caddy/Cloudflare) terminating `wss://`.
 
-## 5. Packaging scripts
+## 5. Android APK build (GitHub Actions)
+
+After the Render service is deployed, open **Actions → Build Android APK → Run workflow**, enter the service HTTPS URL, and start the workflow. It generates a Capacitor Android wrapper that loads the hosted game (the game simulation remains on the Node server), builds a debug APK, and publishes it as the `zonefall-android-apk` artifact. Download the APK from that workflow run's Artifacts section. The APK requires an internet connection and the deployed server to be online.
+
+## 6. Packaging scripts
 
 ```bash
 npm run build                # dist/ bundle (single process deployment)
@@ -44,7 +48,7 @@ export PORT=8787 && npm start
 
 Mobile "app": package `dist/` in a Capacitor / PWA shell (manifest + service worker for offline shell, WebGL runs natively in WebView). iOS 120 fps / Android 60 fps = native WebView settings (allowInlineMediaPlayback, webgl antialias off → handled client-side by UA detect).
 
-## 6. Performance verification
+## 7. Performance verification
 
 ```bash
 bash scripts/screenshot.sh http://127.0.0.1:8787 shots/full.png    # visual check headless
@@ -65,14 +69,14 @@ Optical probes: `performance.now()` deltas logged to `/health?probe=1` every 60s
 | Android 60 | 60 | ratio auto drops to 0.6 under 40ms frames; vegetation LOD |
 | Low-end | 30 safe | settings override `quality=fps` reduces instanced density |
 
-## 7. CI (GitHub Actions)
+## 8. CI (GitHub Actions)
 
 - `npm ci`, `npm run verify` (typecheck + vitest), `curl` boot smoke, `scripts/screenshot.sh` artifact on push to main.
 
-## 8. Rollout / rollback
+## 9. Rollout / rollback
 
 - Stateless server (match seed in memory only) → rolling restart safe; dist immutable artifacts per release; WS reconnect retry with backoff on client (max 5).
 
-## 9. Secrets
+## 10. Secrets
 
 - None in code. If account auth is added: `JWT_SECRET`, `DB_URI` via env vars only; validate presence at boot.
