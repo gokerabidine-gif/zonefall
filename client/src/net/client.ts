@@ -173,7 +173,13 @@ export class NetClient {
   }
 
   connect(meta: ClientMeta): void {
-    const urls = [`ws://${location.host}/ws`, 'ws://127.0.0.1:8787/ws'];
+    // Match the page origin so HTTPS deployments use secure WebSockets (WSS).
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const urls = [`${protocol}//${location.host}/ws`];
+    // Keep the local development fallback, but never send hosted/mobile builds to localhost.
+    if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+      urls.push('ws://127.0.0.1:8787/ws');
+    }
     this.tryUrl(urls, 0, meta);
   }
 
