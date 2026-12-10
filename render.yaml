@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: zonefall-game
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 10000
+      - key: BOTS
+        value: 99
